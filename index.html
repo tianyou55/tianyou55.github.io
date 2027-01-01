@@ -1,0 +1,488 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>同词相遇 · 线上房间</title>
+<script src="https://unpkg.com/mqtt@5.10.1/dist/mqtt.min.js"></script>
+<style>
+  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+  body{margin:0;font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;
+    background:linear-gradient(160deg,#14102e 0%,#1d1440 55%,#2a1550 100%);color:#f2efff;min-height:100dvh}
+  .wrap{max-width:480px;margin:0 auto;padding:28px 20px 48px}
+  .logo{text-align:center;margin:18px 0 6px}
+  .chips{display:flex;gap:10px;justify-content:center;margin-bottom:14px}
+  .chip{padding:8px 20px;border-radius:14px;font-weight:700;font-size:20px}
+  .chip.a{background:#f5b93f;color:#3a2703;transform:rotate(-3deg)}
+  .chip.b{background:#f0716b;color:#fff;transform:rotate(3deg)}
+  h1{font-size:42px;margin:0;letter-spacing:4px}
+  .sub{color:#b9aee6;text-align:center;margin:10px 0 26px;font-size:15px;line-height:1.6}
+  .card{background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.12);border-radius:20px;padding:20px;margin-bottom:16px}
+  label{display:block;font-size:14px;color:#cfc6f5;margin:0 0 8px}
+  input[type=text]{width:100%;padding:14px 16px;border-radius:14px;border:1.5px solid rgba(255,255,255,.2);
+    background:rgba(0,0,0,.25);color:#fff;font-size:17px;outline:none}
+  input[type=text]:focus{border-color:#8b7cf0}
+  input.code{text-transform:uppercase;letter-spacing:6px;text-align:center;font-size:24px;font-weight:700}
+  .seg{display:flex;gap:10px;margin:6px 0 4px}
+  .seg button{flex:1;padding:13px;border-radius:14px;border:1.5px solid rgba(255,255,255,.2);
+    background:transparent;color:#cfc6f5;font-size:16px;font-weight:600;cursor:pointer}
+  .seg button.on{background:#6d5df0;border-color:#6d5df0;color:#fff}
+  .btn{display:block;width:100%;padding:16px;border:none;border-radius:16px;font-size:17px;font-weight:700;cursor:pointer;margin-top:14px}
+  .btn.primary{background:linear-gradient(90deg,#6d5df0,#9b5de5);color:#fff}
+  .btn.ghost{background:rgba(255,255,255,.08);color:#e6e0ff}
+  .btn:disabled{opacity:.45}
+  .roomcode{text-align:center;font-size:44px;font-weight:800;letter-spacing:10px;margin:6px 0 2px;color:#ffd166}
+  .hint{text-align:center;color:#b9aee6;font-size:14px;line-height:1.6}
+  .player{display:flex;align-items:center;gap:10px;padding:12px 4px;border-bottom:1px solid rgba(255,255,255,.08);font-size:16px}
+  .player:last-child{border-bottom:none}
+  .dot{width:10px;height:10px;border-radius:50%;background:#555;flex:none}
+  .dot.on{background:#3ddc84}
+  .tag{margin-left:auto;font-size:13px;color:#b9aee6}
+  .tag.done{color:#3ddc84;font-weight:700}
+  .round{text-align:center;font-size:15px;color:#b9aee6;margin-bottom:4px}
+  .prompt{text-align:center;font-size:19px;font-weight:700;margin:8px 0 16px;line-height:1.55}
+  .reveal{display:flex;gap:12px;justify-content:center;flex-wrap:wrap;margin:18px 0}
+  .rcard{background:rgba(255,255,255,.08);border:1.5px solid rgba(255,255,255,.16);border-radius:18px;
+    padding:16px 18px;text-align:center;min-width:104px;animation:pop .45s ease both}
+  .rcard.match{border-color:#ffd166;background:rgba(255,209,102,.14)}
+  .rcard .w{font-size:26px;font-weight:800;margin-bottom:6px;word-break:break-all}
+  .rcard .n{font-size:13px;color:#b9aee6}
+  @keyframes pop{from{transform:scale(.7) rotate(-3deg);opacity:0}to{transform:scale(1);opacity:1}}
+  .banner{text-align:center;font-size:20px;font-weight:800;margin:14px 0 4px;color:#ffd166;line-height:1.5}
+  .history{font-size:14px;color:#cfc6f5;line-height:1.9}
+  .history b{color:#fff}
+  .toast{position:fixed;left:50%;bottom:28px;transform:translateX(-50%);background:#2c2158;color:#fff;
+    padding:12px 20px;border-radius:14px;font-size:15px;box-shadow:0 8px 30px rgba(0,0,0,.45);
+    opacity:0;pointer-events:none;transition:opacity .25s;max-width:88vw;text-align:center;z-index:9}
+  .toast.show{opacity:1}
+  .status{text-align:center;font-size:13px;color:#8f84c4;margin-top:14px}
+  .hidden{display:none!important}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="logo">
+    <div class="chips"><span class="chip a">苹果</span><span class="chip b">苹果</span></div>
+    <h1>同词相遇</h1>
+  </div>
+  <p class="sub">不在同一地方也能玩：建个房间，把房间码发给朋友<br>各自秘密写词，全员写到同一个词就算相遇</p>
+
+  <div id="view-home">
+    <div class="card">
+      <label>你的昵称</label>
+      <input type="text" id="name" maxlength="12" placeholder="比如：小明">
+    </div>
+    <div class="card">
+      <label>创建房间 · 几个人玩？</label>
+      <div class="seg" id="cap-seg">
+        <button data-cap="2" class="on">2 人</button>
+        <button data-cap="3">3 人</button>
+      </div>
+      <button class="btn primary" id="btn-create">创建房间</button>
+    </div>
+    <div class="card">
+      <label>加入朋友的房间 · 输入 6 位房间码</label>
+      <input type="text" id="join-code" class="code" maxlength="6" placeholder="ABC123" autocomplete="off">
+      <button class="btn ghost" id="btn-join">加入房间</button>
+    </div>
+    <p class="status" id="home-status"></p>
+  </div>
+
+  <div id="view-room" class="hidden">
+    <div class="card" id="lobby-card">
+      <p class="hint" style="margin:0">房间码（发给朋友）</p>
+      <div class="roomcode" id="room-code">------</div>
+      <p class="hint" id="lobby-hint"></p>
+      <div id="player-list"></div>
+      <button class="btn primary hidden" id="btn-start">开始游戏</button>
+      <button class="btn ghost" id="btn-copy">复制房间码</button>
+    </div>
+
+    <div class="card hidden" id="game-card">
+      <p class="round" id="round-label"></p>
+      <p class="prompt" id="prompt"></p>
+      <div id="write-area">
+        <input type="text" id="word" maxlength="12" placeholder="写一个词" autocomplete="off">
+        <button class="btn primary" id="btn-submit">写好了</button>
+      </div>
+      <p class="hint hidden" id="wait-hint"></p>
+      <div id="game-players"></div>
+    </div>
+
+    <div class="card hidden" id="reveal-card">
+      <p class="round" id="reveal-round"></p>
+      <div class="reveal" id="reveal-cards"></div>
+      <p class="banner" id="reveal-banner"></p>
+      <button class="btn primary hidden" id="btn-next">下一轮</button>
+      <button class="btn primary hidden" id="btn-again">再来一局</button>
+    </div>
+
+    <div class="card hidden" id="history-card">
+      <label>相遇轨迹</label>
+      <div class="history" id="history"></div>
+    </div>
+
+    <button class="btn ghost" id="btn-leave">退出房间</button>
+    <p class="status" id="room-status"></p>
+  </div>
+</div>
+<div class="toast" id="toast"></div>
+
+<script>
+"use strict";
+const BROKERS = ["wss://broker.emqx.io:8084/mqtt", "wss://broker.hivemq.com:8884/mqtt"];
+const PREFIX = "tcxy-7f3k9x2q-v1";
+const CATEGORIES = ["食物","动物","交通工具","一种颜色","城市","运动","乐器","水果","职业","天气","一种情绪","电影里的东西"];
+
+const $ = id => document.getElementById(id);
+const uid = () => Math.random().toString(36).slice(2,10) + Date.now().toString(36).slice(-4);
+const CODE_CHARS = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
+const makeCode = () => Array.from({length:6},()=>CODE_CHARS[Math.floor(Math.random()*CODE_CHARS.length)]).join("");
+let toastTimer=null;
+function toast(msg){ const t=$("toast"); t.textContent=msg; t.classList.add("show");
+  clearTimeout(toastTimer); toastTimer=setTimeout(()=>t.classList.remove("show"),2600); }
+async function hashWord(word,salt,pid){
+  const s = word+"|"+salt+"|"+pid;
+  if (window.crypto && crypto.subtle){
+    const buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s));
+    return [...new Uint8Array(buf)].map(b=>b.toString(16).padStart(2,"0")).join("");
+  }
+  let h1=0x811c9dc5,h2=0x01000193;
+  for(let i=0;i<s.length;i++){ h1=Math.imul(h1^s.charCodeAt(i),0x01000193); h2=Math.imul(h2+s.charCodeAt(i),0x85ebca6b); }
+  return (h1>>>0).toString(16)+(h2>>>0).toString(16);
+}
+const esc = s => String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+
+let me = { id: localStorage.getItem("tcxy_pid") || uid(), name:"" };
+localStorage.setItem("tcxy_pid", me.id);
+let client=null, brokerIdx=0, room=null, isHost=false, state=null;
+let myCommit=null;
+let hostSecrets={};
+let joinTimer=null, pingTimer=null;
+
+const topicState = code => `${PREFIX}/${code}/state`;
+const topicMsg   = code => `${PREFIX}/${code}/msg`;
+
+function saveSession(){
+  if(room) localStorage.setItem("tcxy_session", JSON.stringify({room,isHost,name:me.name,
+    state: isHost? state : null, myCommit, hostSecrets: isHost? hostSecrets : null}));
+  else localStorage.removeItem("tcxy_session");
+}
+
+function connect(onReady){
+  if(client){ try{client.end(true);}catch(e){} }
+  $("home-status").textContent = "连接中…";
+  client = mqtt.connect(BROKERS[brokerIdx], {
+    clientId: "tcxy_"+me.id+"_"+Math.random().toString(36).slice(2,6),
+    clean:true, reconnectPeriod:2000, connectTimeout:8000,
+    will: room ? { topic: topicMsg(room), payload: JSON.stringify({type:"offline",pid:me.id}), qos:1 } : undefined
+  });
+  let ready=false;
+  client.on("connect", ()=>{
+    $("home-status").textContent=""; $("room-status").textContent="已连接";
+    if(room){ subscribeRoom(); if(isHost) publishState(); else sendJoin(); }
+    if(!ready){ ready=true; onReady && onReady(); }
+  });
+  client.on("reconnect", ()=>{ $("room-status").textContent="断线重连中…"; });
+  client.on("error", ()=>{
+    if(!ready && brokerIdx < BROKERS.length-1){ brokerIdx++; connect(onReady); }
+  });
+  client.on("message", onMessage);
+}
+function subscribeRoom(){
+  client.subscribe([topicState(room), topicMsg(room)], {qos:1});
+}
+function publish(topic,obj,retain){
+  if(client && client.connected)
+    client.publish(topic, JSON.stringify(obj), {qos:1, retain:!!retain});
+}
+function sendMsg(obj){ publish(topicMsg(room), Object.assign({pid:me.id},obj)); }
+
+function publishState(){
+  if(!isHost || !state) return;
+  state.seq=(state.seq||0)+1; state.updatedAt=Date.now();
+  publish(topicState(room), state, true);
+  saveSession(); render();
+}
+function newState(capacity){
+  return { v:1, room, hostId:me.id, capacity, phase:"lobby", round:0,
+    category:null, players:[{id:me.id,name:me.name,online:true,submitted:false}],
+    history:[], usedWords:[], reveal:null, result:null, seq:0 };
+}
+
+let capacity=2;
+$("cap-seg").addEventListener("click",e=>{
+  const b=e.target.closest("button"); if(!b) return;
+  capacity=+b.dataset.cap;
+  [...$("cap-seg").children].forEach(x=>x.classList.toggle("on",x===b));
+});
+function readName(){
+  me.name = $("name").value.trim();
+  if(!me.name){ toast("先填个昵称吧"); return false; }
+  localStorage.setItem("tcxy_name", me.name); return true;
+}
+$("name").value = localStorage.getItem("tcxy_name")||"";
+
+$("btn-create").onclick = ()=>{
+  if(!readName()) return;
+  connect(()=>{ tryCreate(0); });
+};
+function tryCreate(attempt){
+  room = makeCode(); isHost=true; state=null; hostSecrets={};
+  subscribeRoom();
+  sendMsg({type:"whois"});  // 若已有房主，会回广播状态 -> 撞码检测（公共 broker 不可靠支持 retained）
+  let collided=false;
+  const probe=(t,p)=>{
+    if(t===topicState(room) && p.length){
+      try{ const s=JSON.parse(p.toString()); if(s.hostId!==me.id) collided=true; }catch(e){}
+    }
+  };
+  client.on("message",probe);
+  setTimeout(()=>{
+    client.removeListener("message",probe);
+    if(collided && attempt<5){ client.unsubscribe([topicState(room),topicMsg(room)]); tryCreate(attempt+1); return; }
+    state = newState(capacity);
+    publishState(); enterRoom(); startPing();
+  },1200);
+}
+
+$("btn-join").onclick = ()=>{
+  if(!readName()) return;
+  const code = $("join-code").value.trim().toUpperCase();
+  if(code.length!==6){ toast("房间码是 6 位哦"); return; }
+  room=code; isHost=false; state=null;
+  connect(()=>{
+    subscribeRoom(); sendJoin(); enterRoom(); startPing();
+    $("lobby-hint").textContent="正在加入房间…";
+    clearTimeout(joinTimer);
+    joinTimer=setTimeout(()=>{
+      if(!state || !state.players.some(p=>p.id===me.id)){
+        toast("没找到这个房间，检查一下房间码，或者房主还没建好");
+      }
+    },6000);
+  });
+};
+function sendJoin(){ sendMsg({type:"join", name:me.name}); }
+
+function enterRoom(){
+  $("view-home").classList.add("hidden");
+  $("view-room").classList.remove("hidden");
+  $("room-code").textContent=room;
+  saveSession(); render();
+}
+function startPing(){
+  clearInterval(pingTimer);
+  pingTimer=setInterval(()=>{
+    if(isHost) publishState();            // 周期广播：新加入/重连者总能拿到最新状态
+    else sendMsg({type:"ping",name:me.name});
+  },4000);
+}
+$("btn-leave").onclick=()=>{
+  if(isHost && state){ state.phase="closed"; publishState();
+    publish(topicState(room), "", true); }
+  else sendMsg({type:"leave"});
+  clearInterval(pingTimer); room=null; state=null; isHost=false; saveSession();
+  if(client) client.end(true);
+  $("view-room").classList.add("hidden"); $("view-home").classList.remove("hidden");
+};
+$("btn-copy").onclick=async()=>{
+  try{ await navigator.clipboard.writeText(room); toast("房间码已复制："+room); }
+  catch(e){ toast("房间码："+room); }
+};
+
+function onMessage(topic,payload){
+  if(!room) return;
+  let m; try{ m=JSON.parse(payload.toString()); }catch(e){ return; }
+  if(topic===topicState(room)){
+    if(isHost) return;
+    if(state && m.seq<=state.seq) return;
+    state=m;
+    if(state.phase==="closed"){ toast("房主已退出房间"); return; }
+    if(state.players.some(p=>p.id===me.id)) clearTimeout(joinTimer);
+    maybeReveal(); render(); return;
+  }
+  if(topic!==topicMsg(room)) return;
+  if(isHost) hostOnMsg(m);
+  else if(m.type==="reject" && m.to===me.id) toast(m.reason);
+}
+
+function hostOnMsg(m){
+  if(!state || m.pid===me.id) return;
+  const p = state.players.find(x=>x.id===m.pid);
+  switch(m.type){
+    case "whois": publishState(); return;
+    case "join": {
+      if(p){ p.online=true; p.name=m.name||p.name; publishState(); return; }
+      if(state.phase!=="lobby"){ sendMsg({type:"reject",to:m.pid,reason:"游戏已经开始了"}); return; }
+      if(state.players.length>=state.capacity){ sendMsg({type:"reject",to:m.pid,reason:"房间满了"}); return; }
+      state.players.push({id:m.pid,name:m.name||"朋友",online:true,submitted:false});
+      publishState(); return;
+    }
+    case "ping": if(p && !p.online){ p.online=true; publishState(); } return;
+    case "offline": if(p && p.online){ p.online=false; publishState(); } return;
+    case "leave":
+      if(state.phase==="lobby"){
+        state.players=state.players.filter(x=>x.id!==m.pid); publishState();
+      } else if(p){ p.online=false; publishState(); }
+      return;
+    case "commit": {
+      if(state.phase!=="writing" || m.round!==state.round || !p) return;
+      hostSecrets[m.pid]={commit:m.commit};
+      p.submitted=true;
+      if(state.players.every(x=>x.submitted)) state.phase="revealReq";
+      publishState(); maybeReveal(); return;
+    }
+    case "revealWord": {
+      if(state.phase!=="revealReq" || m.round!==state.round || !p) return;
+      const sec=hostSecrets[m.pid]; if(!sec || sec.word) return;
+      hashWord(m.word,m.salt,m.pid).then(h=>{
+        if(h!==sec.commit) return;
+        sec.word=m.word;
+        if(state.players.every(x=>hostSecrets[x.id] && hostSecrets[x.id].word)) doReveal();
+      });
+      return;
+    }
+  }
+}
+
+function hostCommit(commit){
+  hostSecrets[me.id]={commit};
+  const p=state.players.find(x=>x.id===me.id); p.submitted=true;
+  if(state.players.every(x=>x.submitted)) state.phase="revealReq";
+  publishState(); maybeReveal();
+}
+function hostRevealWord(word){
+  hostSecrets[me.id].word=word;
+  if(state.players.every(x=>hostSecrets[x.id] && hostSecrets[x.id].word)) doReveal();
+}
+
+function maybeReveal(){
+  if(!state || state.phase!=="revealReq" || !myCommit || myCommit.round!==state.round) return;
+  if(myCommit.revealed) return; myCommit.revealed=true;
+  if(isHost) hostRevealWord(myCommit.word);
+  else sendMsg({type:"revealWord", round:state.round, word:myCommit.word, salt:myCommit.salt});
+}
+
+function doReveal(){
+  const words={}; state.players.forEach(p=>words[p.id]=hostSecrets[p.id].word);
+  const vals=Object.values(words);
+  const allSame = vals.every(w=>w===vals[0]);
+  const counts={}; vals.forEach(w=>counts[w]=(counts[w]||0)+1);
+  const pairWord = Object.keys(counts).find(w=>counts[w]>=2) || null;
+  state.history.push({round:state.round, words,
+    names:Object.fromEntries(state.players.map(p=>[p.id,p.name]))});
+  vals.forEach(w=>{ if(!state.usedWords.includes(w)) state.usedWords.push(w); });
+  state.reveal={words, allSame, pairWord};
+  if(allSame){
+    state.phase="finished";
+    const r=state.round;
+    state.result={ rounds:r, title: r<=1?"心有灵犀一点通":r<=2?"默契拉满":r<=4?"心照不宣":r<=6?"渐入佳境":r<=9?"好事多磨":"缘分天注定" };
+  } else state.phase="reveal";
+  publishState();
+}
+
+$("btn-start").onclick=()=>{
+  if(!isHost) return;
+  state.category = CATEGORIES[Math.floor(Math.random()*CATEGORIES.length)];
+  startRound(1);
+};
+function startRound(r){
+  state.round=r; state.phase="writing"; state.reveal=null; hostSecrets={};
+  state.players.forEach(p=>p.submitted=false);
+  publishState();
+}
+$("btn-next").onclick=()=>{ if(isHost) startRound(state.round+1); };
+$("btn-again").onclick=()=>{
+  if(!isHost) return;
+  state.history=[]; state.usedWords=[]; state.result=null;
+  state.category = CATEGORIES[Math.floor(Math.random()*CATEGORIES.length)];
+  startRound(1);
+};
+$("btn-submit").onclick=async()=>{
+  const word=$("word").value.trim();
+  if(!word){ toast("写一个词再提交"); return; }
+  if(state.usedWords.includes(word)){ toast("「"+word+"」这局已经用过了，换一个"); return; }
+  const salt=uid();
+  const commit=await hashWord(word,salt,me.id);
+  myCommit={round:state.round, word, salt, revealed:false}; saveSession();
+  $("word").value="";
+  if(isHost) hostCommit(commit);
+  else sendMsg({type:"commit", round:state.round, commit});
+  render();
+};
+
+function playerRows(el, showSubmitted){
+  el.innerHTML = state.players.map(p=>`
+    <div class="player"><span class="dot ${p.online?"on":""}"></span>
+      <span>${esc(p.name)}${p.id===me.id?"（我）":""}${p.id===state.hostId?" 👑":""}</span>
+      ${showSubmitted?`<span class="tag ${p.submitted?"done":""}">${p.submitted?"已写好 ✓":"思考中…"}</span>`
+                     :`<span class="tag">${p.online?"在线":"离线"}</span>`}
+    </div>`).join("");
+}
+function render(){
+  if(!state){ $("lobby-hint").textContent="正在加入房间…"; return; }
+  const inGame = state.phase!=="lobby";
+  $("lobby-card").classList.toggle("hidden", inGame);
+  $("game-card").classList.toggle("hidden", !(state.phase==="writing"||state.phase==="revealReq"));
+  $("reveal-card").classList.toggle("hidden", !(state.phase==="reveal"||state.phase==="finished"));
+  $("history-card").classList.toggle("hidden", state.history.length===0);
+
+  if(state.phase==="lobby"){
+    const n=state.players.length;
+    $("lobby-hint").textContent = n<state.capacity
+      ? `等朋友加入（${n}/${state.capacity}），把房间码发给他们`
+      : "人齐了！";
+    playerRows($("player-list"),false);
+    const canStart = isHost && n===state.capacity;
+    $("btn-start").classList.toggle("hidden",!canStart);
+    if(!isHost && n===state.capacity) $("lobby-hint").textContent="人齐了，等房主开始…";
+  }
+  if(state.phase==="writing"||state.phase==="revealReq"){
+    $("round-label").textContent=`第 ${state.round} 轮`;
+    $("prompt").innerHTML = state.round===1
+      ? `第一轮类别：<b>${esc(state.category||"自由发挥")}</b><br>写一个你觉得大家都会想到的词`
+      : `想一个能连接上一轮所有词的新词`;
+    const mine = state.players.find(p=>p.id===me.id);
+    const done = mine && mine.submitted;
+    $("write-area").classList.toggle("hidden", !!done);
+    $("wait-hint").classList.toggle("hidden", !done);
+    if(done) $("wait-hint").textContent = state.phase==="revealReq" ? "全员写好，揭晓中…" : "你已写好，等其他人…";
+    playerRows($("game-players"),true);
+  }
+  if(state.phase==="reveal"||state.phase==="finished"){
+    $("reveal-round").textContent=`第 ${state.round} 轮揭晓`;
+    const rv=state.reveal;
+    $("reveal-cards").innerHTML = state.players.map(p=>{
+      const w=rv.words[p.id];
+      const match = rv.allSame || (rv.pairWord && w===rv.pairWord);
+      return `<div class="rcard ${match?"match":""}"><div class="w">${esc(w)}</div><div class="n">${esc(p.name)}</div></div>`;
+    }).join("");
+    $("reveal-banner").textContent =
+      state.phase==="finished" ? `🎉 相遇成功！${state.result.rounds} 轮 · ${state.result.title}`
+      : rv.pairWord ? `有两个人先相遇了！其他人跟上「${rv.pairWord}」的方向`
+      : "还没相遇，下一轮想个连接所有词的新词";
+    $("btn-next").classList.toggle("hidden", !(isHost && state.phase==="reveal"));
+    $("btn-again").classList.toggle("hidden", !(isHost && state.phase==="finished"));
+    if(!isHost) $("reveal-banner").textContent += state.phase==="finished" ? "（等房主决定再来一局）" : "（等房主开下一轮）";
+  }
+  if(state.history.length){
+    $("history").innerHTML = state.history.map(h=>
+      `第 ${h.round} 轮：`+Object.keys(h.words).map(id=>`<b>${esc(h.words[id])}</b>`).join(" · ")
+    ).join("<br>");
+  }
+}
+
+(function restore(){
+  try{
+    const s=JSON.parse(localStorage.getItem("tcxy_session")||"null");
+    if(!s || !s.room) return;
+    room=s.room; isHost=!!s.isHost; me.name=s.name||me.name;
+    if(isHost && s.state) state=s.state;
+    if(s.myCommit) myCommit=s.myCommit;
+    if(isHost && s.hostSecrets) hostSecrets=s.hostSecrets;
+    connect(()=>{ enterRoom(); startPing(); });
+  }catch(e){}
+})();
+</script>
+</body>
+</html>
