@@ -56,6 +56,7 @@
     opacity:0;pointer-events:none;transition:opacity .25s;max-width:88vw;text-align:center;z-index:9}
   .toast.show{opacity:1}
   .status{text-align:center;font-size:13px;color:#8f84c4;margin-top:14px}
+  .btn.confirm-on{background:linear-gradient(90deg,#2fae6e,#3ddc84);color:#06351c}
   .hidden{display:none!important}
 </style>
 </head>
@@ -113,6 +114,9 @@
       <p class="round" id="reveal-round"></p>
       <div class="reveal" id="reveal-cards"></div>
       <p class="banner" id="reveal-banner"></p>
+      <p class="hint hidden" id="confirm-hint"></p>
+      <div id="confirm-list"></div>
+      <button class="btn ghost hidden" id="btn-confirm">意思一样，算相遇</button>
       <button class="btn primary hidden" id="btn-next">下一轮</button>
       <button class="btn primary hidden" id="btn-again">再来一局</button>
     </div>
@@ -157,6 +161,7 @@ let me = { id: localStorage.getItem("tcxy_pid") || uid(), name:"" };
 localStorage.setItem("tcxy_pid", me.id);
 let client=null, brokerIdx=0, room=null, isHost=false, state=null;
 let myCommit=null;
+let myConfirm=null;  // {round, value} 我本轮是否确认意思一样（本地意愿，房主汇总进 state.reveal.confirms）
 let hostSecrets={};
 let joinTimer=null, pingTimer=null;
 
@@ -165,7 +170,7 @@ const topicMsg   = code => `${PREFIX}/${code}/msg`;
 
 function saveSession(){
   if(room) localStorage.setItem("tcxy_session", JSON.stringify({room,isHost,name:me.name,
-    state: isHost? state : null, myCommit, hostSecrets: isHost? hostSecrets : null}));
+    state: isHost? state : null, myCommit, myConfirm, hostSecrets: isHost? hostSecrets : null}));
   else localStorage.removeItem("tcxy_session");
 }
 
@@ -274,7 +279,7 @@ function startPing(){
   clearInterval(pingTimer);
   pingTimer=setInterval(()=>{
     if(isHost) publishState();            // 周期广播：新加入/重连者总能拿到最新状态
-    else sendMsg({type:"ping",name:me.name});
+    else { sendMsg({type:"ping",name:me.name}); resendConfirm(); }
   },4000);
 }
 $("btn-leave").onclick=()=>{
@@ -332,6 +337,10 @@ function hostOnMsg(m){
       if(state.players.every(x=>x.submitted)) state.phase="revealReq";
       publishState(); maybeReveal(); return;
     }
+    case "confirm": {
+      if(state.phase!=="reveal" || m.round!==state.round || !p) return;
+      applyConfirm(m.pid, !!m.value); return;
+    }
     case "revealWord": {
       if(state.phase!=="revealReq" || m.round!==state.round || !p) return;
       const sec=hostSecrets[m.pid]; if(!sec || sec.word) return;
@@ -372,14 +381,43 @@ function doReveal(){
   state.history.push({round:state.round, words,
     names:Object.fromEntries(state.players.map(p=>[p.id,p.name]))});
   vals.forEach(w=>{ if(!state.usedWords.includes(w)) state.usedWords.push(w); });
-  state.reveal={words, allSame, pairWord};
+  state.reveal={words, allSame, pairWord, confirms:{}};
   if(allSame){
     state.phase="finished";
     const r=state.round;
-    state.result={ rounds:r, title: r<=1?"心有灵犀一点通":r<=2?"默契拉满":r<=4?"心照不宣":r<=6?"渐入佳境":r<=9?"好事多磨":"缘分天注定" };
+    state.result={ rounds:r, title:titleFor(r) };
   } else state.phase="reveal";
   publishState();
 }
+
+function titleFor(r){ return r<=1?"心有灵犀一点通":r<=2?"默契拉满":r<=4?"心照不宣":r<=6?"渐入佳境":r<=9?"好事多磨":"缘分天注定"; }
+// 手动判定：必须所有玩家都确认意思一样才结束，房主不能单方面判定
+function applyConfirm(pid, value){
+  if(!isHost || !state || state.phase!=="reveal") return;
+  if(!state.reveal.confirms) state.reveal.confirms={};
+  if(value) state.reveal.confirms[pid]=true; else delete state.reveal.confirms[pid];
+  if(state.players.every(x=>state.reveal.confirms[x.id])){
+    state.phase="finished";
+    state.result={ rounds:state.round, title:titleFor(state.round), manual:true };
+    const h=state.history[state.history.length-1];
+    if(h && h.round===state.round) h.manual=true;
+  }
+  publishState();
+}
+function resendConfirm(){
+  if(isHost || !state || state.phase!=="reveal" || !myConfirm || myConfirm.round!==state.round) return;
+  const cur=!!(state.reveal.confirms && state.reveal.confirms[me.id]);
+  if(cur!==myConfirm.value) sendMsg({type:"confirm", round:state.round, value:myConfirm.value});
+}
+$("btn-confirm").onclick=()=>{
+  if(!state || state.phase!=="reveal") return;
+  const cur = myConfirm && myConfirm.round===state.round ? myConfirm.value
+            : !!(state.reveal.confirms && state.reveal.confirms[me.id]);
+  myConfirm={round:state.round, value:!cur}; saveSession();
+  if(isHost) applyConfirm(me.id, myConfirm.value);
+  else sendMsg({type:"confirm", round:state.round, value:myConfirm.value});
+  render();
+};
 
 $("btn-start").onclick=()=>{
   if(!isHost) return;
@@ -387,7 +425,7 @@ $("btn-start").onclick=()=>{
   startRound(1);
 };
 function startRound(r){
-  state.round=r; state.phase="writing"; state.reveal=null; hostSecrets={};
+  state.round=r; state.phase="writing"; state.reveal=null; hostSecrets={}; myConfirm=null;
   state.players.forEach(p=>p.submitted=false);
   publishState();
 }
@@ -421,6 +459,7 @@ function playerRows(el, showSubmitted){
 }
 function render(){
   if(!state){ $("lobby-hint").textContent="正在加入房间…"; return; }
+  if(state.phase!=="reveal" && state.phase!=="finished") myConfirm=null;
   const inGame = state.phase!=="lobby";
   $("lobby-card").classList.toggle("hidden", inGame);
   $("game-card").classList.toggle("hidden", !(state.phase==="writing"||state.phase==="revealReq"));
@@ -457,17 +496,36 @@ function render(){
       const match = rv.allSame || (rv.pairWord && w===rv.pairWord);
       return `<div class="rcard ${match?"match":""}"><div class="w">${esc(w)}</div><div class="n">${esc(p.name)}</div></div>`;
     }).join("");
+    const confirms = rv.confirms||{};
+    const nConfirm = state.players.filter(p=>confirms[p.id]).length;
     $("reveal-banner").textContent =
-      state.phase==="finished" ? `🎉 相遇成功！${state.result.rounds} 轮 · ${state.result.title}`
+      state.phase==="finished" ? `🎉 相遇成功！${state.result.rounds} 轮 · ${state.result.title}${state.result.manual?"（手动判定）":""}`
+      : state.capacity===3 && nConfirm===2 ? "已有两人确认意思一样！三人都确认才算相遇，或由房主开下一轮"
       : rv.pairWord ? `有两个人先相遇了！其他人跟上「${rv.pairWord}」的方向`
       : "还没相遇，下一轮想个连接所有词的新词";
+    const showConfirm = state.phase==="reveal";
+    $("confirm-hint").classList.toggle("hidden", !showConfirm);
+    $("confirm-list").classList.toggle("hidden", !showConfirm);
+    $("btn-confirm").classList.toggle("hidden", !showConfirm);
+    if(showConfirm){
+      $("confirm-hint").textContent = "词不一样但意思一样？所有人都确认才算相遇（已确认 "+nConfirm+"/"+state.players.length+"）";
+      $("confirm-list").innerHTML = state.players.map(p=>`
+        <div class="player"><span class="dot ${p.online?"on":""}"></span>
+          <span>${esc(p.name)}${p.id===me.id?"（我）":""}</span>
+          <span class="tag ${confirms[p.id]?"done":""}">${confirms[p.id]?"已确认意思一样 ✓":"还没确认"}</span>
+        </div>`).join("");
+      const mine = myConfirm && myConfirm.round===state.round ? myConfirm.value : !!confirms[me.id];
+      $("btn-confirm").textContent = mine ? "已确认意思一样 ✓（点一下取消）" : "意思一样，算相遇";
+      $("btn-confirm").classList.toggle("confirm-on", mine);
+    }
     $("btn-next").classList.toggle("hidden", !(isHost && state.phase==="reveal"));
     $("btn-again").classList.toggle("hidden", !(isHost && state.phase==="finished"));
-    if(!isHost) $("reveal-banner").textContent += state.phase==="finished" ? "（等房主决定再来一局）" : "（等房主开下一轮）";
+    if(!isHost && state.phase==="finished") $("reveal-banner").textContent += "（等房主决定再来一局）";
+    if(!isHost && state.phase==="reveal") $("reveal-banner").textContent += "（等大家确认，或房主开下一轮）";
   }
   if(state.history.length){
     $("history").innerHTML = state.history.map(h=>
-      `第 ${h.round} 轮：`+Object.keys(h.words).map(id=>`<b>${esc(h.words[id])}</b>`).join(" · ")
+      `第 ${h.round} 轮：`+Object.keys(h.words).map(id=>`<b>${esc(h.words[id])}</b>`).join(" · ")+(h.manual?"（手动判定相遇）":"")
     ).join("<br>");
   }
 }
@@ -479,6 +537,7 @@ function render(){
     room=s.room; isHost=!!s.isHost; me.name=s.name||me.name;
     if(isHost && s.state) state=s.state;
     if(s.myCommit) myCommit=s.myCommit;
+    if(s.myConfirm) myConfirm=s.myConfirm;
     if(isHost && s.hostSecrets) hostSecrets=s.hostSecrets;
     connect(()=>{ enterRoom(); startPing(); });
   }catch(e){}
